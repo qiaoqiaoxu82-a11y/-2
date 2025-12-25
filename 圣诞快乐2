@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D 梦幻圣诞树 - 完整版</title>
+    <!-- 引入核心库 -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap');
+        
+        /* 基础样式重置 */
+        * {
+            -webkit-tap-highlight-color: transparent; /* 移除移动端点击高亮 */
+            touch-action: none; /* 禁用默认手势以支持自定义3D交互 */
+            user-select: none;
+        }
+
+        body { 
+            margin: 0; 
+            background: #050103; 
+            font-family: 'Playfair Display', serif; 
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas { 
+            display: block; 
+            width: 100% !important; 
+            height: 100% !important; 
+        }
+
+        /* 祝福语弹出动画样式 */
+        .blessing-popup {
+            pointer-events: none;
+            position: absolute;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            z-index: 100;
+            animation: floatUp 2.5s ease-out forwards;
+        }
+
+        .blessing-text-cn {
+            color: #ffb7c5;
+            font-size: 1.2rem;
+            font-weight: 300;
+            text-shadow: 0 0 10px rgba(255, 105, 180, 0.8);
+            white-space: nowrap;
+            margin-bottom: 2px;
+        }
+
+        .blessing-text-en {
+            color: rgba(255, 183, 197, 0.6);
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            white-space: nowrap;
+        }
+
+        @keyframes floatUp {
+            0% { opacity: 0; transform: translate(-50%, 20px); }
+            20% { opacity: 1; transform: translate(-50%, 0); }
+            80% { opacity: 1; }
+            100% { opacity: 0; transform: translate(-50%, -100px); }
+        }
+
+        @media (max-width: 640px) {
+            .blessing-text-cn { font-size: 1.1rem; }
+            .blessing-text-en { font-size: 0.7rem; }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+        
+        /**
+         * 3D 场景初始化函数
+         * @param {Function} onGiftClick - 点击礼盒时的回调函数
+         */
+        const initGame = (onGiftClick) => {
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050103);
+            scene.fog = new THREE.Fog(0x050103, 10, 60);
+
+            const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 2, 22);
+            camera.lookAt(0, 0, 0);
+
+            const renderer = new THREE.WebGLRenderer({ 
+                antialias: true,
+                powerPreference: "high-performance"
+            });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.getElementById('root').appendChild(renderer.domElement);
+
+            // 环境光与点光源
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+            scene.add(ambientLight);
+
+            const mainLight = new THREE.PointLight(0xff69b4, 2.5, 60);
+            mainLight.position.set(5, 8, 10);
+            scene.add(mainLight);
+
+            const topLight = new THREE.PointLight(0xffd700, 4, 25);
+            topLight.position.set(0, 7, 0);
+            scene.add(topLight);
+
+            // 圣诞树：使用实例化网格提升性能
+            const isMobile = window.innerWidth < 600;
+            const INSTANCE_COUNT = isMobile ? 5000 : 8500; 
+            const TREE_HEIGHT = 13; 
+            const LAYERS = 5; 
+            const treeGeo = new THREE.OctahedronGeometry(0.1, 0);
+            const treeMat = new THREE.MeshStandardMaterial({ 
+                color: 0xffb7c5, 
+                roughness: 0.1, 
+                metalness: 0.9, 
+                emissive: 0xff69b4, 
+                emissiveIntensity: 0.3 
+            });
+            const treeMesh = new THREE.InstancedMesh(treeGeo, treeMat, INSTANCE_COUNT);
+            scene.add(treeMesh);
+
+            // 雪花系统
+            const SNOW_COUNT = isMobile ? 800 : 1500;
+            const snowGeo = new THREE.SphereGeometry(0.04, 6, 6);
+            const snowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+            const snowMesh = new THREE.InstancedMesh(snowGeo, snowMat, SNOW_COUNT);
+            scene.add(snowMesh);
+            
+            const snowData = Array.from({ length: SNOW_COUNT }, () => ({
+                pos: new THREE.Vector3((Math.random() - 0.5) * 40, Math.random() * 40 - 10, (Math.random() - 0.5) * 40),
+                vel: Math.random() * 0.02 + 0.01,
+                swing: Math.random() * 0.02
+            }));
+
+            // 交互式礼盒
+            const GIFT_COUNT = 20;
+            const giftGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
+            const giftColors = [0xffffff, 0xff69b4, 0xffd700, 0x00ffcc, 0xf0abfc];
+            const gifts = new THREE.Group();
+            const giftDataArr = [];
+            
+            for(let i=0; i<GIFT_COUNT; i++) {
+                const material = new THREE.MeshStandardMaterial({ 
+                    color: giftColors[i % giftColors.length], 
+                    metalness: 0.7, 
+                    roughness: 0.2 
+                });
+                const gift = new THREE.Mesh(giftGeo, material);
+                const angle = Math.random() * Math.PI * 2;
+                const radius = 3.5 + Math.random() * 4.5;
+                const y = (Math.random() - 0.5) * TREE_HEIGHT;
+                gift.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+                gift.userData = { id: i };
+                gifts.add(gift);
+                giftDataArr.push({ angle, radius, y, offset: Math.random() * Math.PI * 2, rotSpeed: (Math.random() - 0.5) * 0.02 });
+            }
+            scene.add(gifts);
+
+            // 粒子动画数据准备
+            const treePositions = [], explodePositions = [], currentPositions = [], dummy = new THREE.Object3D();
+            for (let i = 0; i < INSTANCE_COUNT; i++) {
+                const layerIdx = Math.floor(Math.random() * LAYERS), layerProgress = Math.random();  
+                const sectionHeight = TREE_HEIGHT / LAYERS;
+                const y = (layerIdx * sectionHeight) + (layerProgress * sectionHeight) - (TREE_HEIGHT / 2);
+                const radius = (1 - layerProgress) * ((LAYERS - layerIdx) * 1.1);
+                const angle = Math.random() * Math.PI * 2;
+                treePositions.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius));
+                
+                const theta = Math.random() * Math.PI * 2, phi = Math.acos(2 * Math.random() - 1), r = 22 + Math.random() * 8;
+                explodePositions.push(new THREE.Vector3(r * Math.sin(phi) * Math.cos(theta), r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi)));
+                currentPositions.push(explodePositions[i].clone());
+            }
+
+            const trunk = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.15, 0.25, TREE_HEIGHT, 8), 
+                new THREE.MeshBasicMaterial({ color: 0x331111, transparent: true, opacity: 0.1 })
+            );
+            scene.add(trunk);
+
+            let exploded = false;
+            const raycaster = new THREE.Raycaster();
+            const mouse = new THREE.Vector2();
+
+            // 统一处理鼠标与触摸交互
+            const handleInteraction = (clientX, clientY) => {
+                mouse.x = (clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(clientY / window.innerHeight) * 2 + 1;
+                raycaster.setFromCamera(mouse, camera);
+
+                const intersects = raycaster.intersectObjects(gifts.children);
+                if (intersects.length > 0) {
+                    const clickedGift = intersects[0].object;
+                    clickedGift.scale.set(1.6, 1.6, 1.6);
+                    setTimeout(() => clickedGift.scale.set(1, 1, 1), 200);
+                    onGiftClick(clientX, clientY);
+                } else {
+                    exploded = !exploded;
+                    trunk.visible = !exploded;
+                    gifts.visible = !exploded;
+                }
+            };
+
+            const onMouseDown = (e) => handleInteraction(e.clientX, e.clientY);
+            const onTouchStart = (e) => {
+                if(e.touches.length > 0) {
+                    handleInteraction(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            };
+
+            window.addEventListener('mousedown', onMouseDown);
+            window.addEventListener('touchstart', onTouchStart);
+
+            const handleResize = () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                camera.lookAt(0, 0, 0);
+            };
+            window.addEventListener('resize', handleResize);
+
+            // 动画主循环
+            const clock = new THREE.Clock();
+            function animate() {
+                requestAnimationFrame(animate);
+                const elapsed = clock.getElapsedTime();
+                
+                treeMesh.rotation.y += 0.002;
+                trunk.rotation.y += 0.002;
+                gifts.rotation.y += 0.002;
+
+                // 更新圣诞树粒子位置
+                for (let i = 0; i < INSTANCE_COUNT; i++) {
+                    currentPositions[i].lerp(exploded ? explodePositions[i] : treePositions[i], 0.07);
+                    dummy.position.copy(currentPositions[i]);
+                    if (!exploded) dummy.position.y += Math.sin(elapsed * 0.5 + i) * 0.005;
+                    dummy.rotation.set(i * 0.2, elapsed * 0.3, 0);
+                    dummy.updateMatrix();
+                    treeMesh.setMatrixAt(i, dummy.matrix);
+                }
+                treeMesh.instanceMatrix.needsUpdate = true;
+
+                // 更新雪花位置
+                for (let i = 0; i < SNOW_COUNT; i++) {
+                    const s = snowData[i];
+                    s.pos.y -= s.vel;
+                    s.pos.x += Math.sin(elapsed + i) * s.swing;
+                    if (s.pos.y < -15) s.pos.y = 25;
+                    dummy.position.copy(s.pos);
+                    dummy.updateMatrix();
+                    snowMesh.setMatrixAt(i, dummy.matrix);
+                }
+                snowMesh.instanceMatrix.needsUpdate = true;
+
+                // 更新礼盒浮动动画
+                giftDataArr.forEach((g, i) => {
+                    const gift = gifts.children[i];
+                    gift.position.y = g.y + Math.sin(elapsed + g.offset) * 0.2;
+                    gift.rotation.x += g.rotSpeed;
+                    gift.rotation.z += g.rotSpeed;
+                });
+
+                renderer.render(scene, camera);
+            }
+            animate();
+        };
+
+        /**
+         * React 根组件
+         */
+        const App = () => {
+            const [started, setStarted] = useState(false);
+            const [blessings, setBlessings] = useState([]);
+
+            // 祝福语配置：增加了圣诞快乐的频率
+            const blessingsList = [
+                { cn: "圣诞快乐！", en: "Merry Christmas!" },
+                { cn: "圣诞快乐！", en: "Merry Christmas!" },
+                { cn: "圣诞快乐！", en: "Merry Christmas!" },
+                { cn: "圣诞快乐！", en: "Merry Christmas!" },
+                { cn: "希望你天天开心 ✨", en: "Hope you stay happy every day" },
+                { cn: "我喜欢你笑起来的样子 😊", en: "I love the way you smile" },
+                { cn: "平安喜乐，万事如意", en: "Peace, joy, and all the best" },
+                { cn: "愿你被这个世界温柔以待", en: "May the world treat you kindly" },
+                { cn: "祝你美梦成真 🌙", en: "May all your dreams come true" },
+                { cn: "所有的好运都与你环环相扣", en: "May all good luck be with you" },
+                { cn: "工作顺利，步步高升", en: "Success in your work and career" },
+                { cn: "好好爱自己", en: "Love yourself" }
+            ];
+
+            const handleGiftClick = (x, y) => {
+                const blessing = blessingsList[Math.floor(Math.random() * blessingsList.length)];
+                const id = Date.now();
+                setBlessings(prev => [...prev, { id, ...blessing, x, y }]);
+                // 2.5秒后移除祝福语 DOM
+                setTimeout(() => {
+                    setBlessings(prev => prev.filter(b => b.id !== id));
+                }, 2500);
+            };
+
+            useEffect(() => {
+                if (started) initGame(handleGiftClick);
+            }, [started]);
+
+            return (
+                <div className="relative w-full h-full">
+                    {!started ? (
+                        /* 欢迎/开始界面 */
+                        <div className="fixed inset-0 bg-[#050103] flex items-center justify-center z-50 text-center px-6">
+                            <div className="space-y-12">
+                                <div className="space-y-6">
+                                    <h1 className="text-3xl md:text-6xl text-pink-100 tracking-[0.1em] font-light drop-shadow-[0_0_15px_rgba(255,182,197,0.4)] leading-snug">
+                                        点击领取你的专属圣诞祝福
+                                    </h1>
+                                    <p className="text-pink-300/50 tracking-[0.15em] text-sm md:text-lg uppercase font-extralight px-4">
+                                        Click to receive your exclusive Christmas blessing
+                                    </p>
+                                </div>
+                                <button 
+                                    onClick={() => setStarted(true)} 
+                                    className="px-10 py-4 border border-pink-500/40 text-pink-200 active:bg-pink-500/20 hover:bg-pink-500/10 transition-all rounded-full tracking-[0.4em] text-xs uppercase"
+                                >
+                                    开启沉浸之夜 / ENTER
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        /* 运行中的悬浮 UI */
+                        <div className="fixed top-6 left-6 right-6 text-pink-200/40 pointer-events-none select-none z-10">
+                            <h2 className="text-xl md:text-2xl tracking-[0.2em] font-light uppercase">Merry Christmas</h2>
+                            <div className="w-12 h-[1px] bg-pink-500/30 my-3"></div>
+                            <p className="text-[10px] uppercase tracking-[0.2em] font-light italic">Snow is falling...</p>
+                            
+                            <div className="mt-4 opacity-70">
+                                <p className="text-xs tracking-[0.1em] font-light text-pink-200/60">点击神秘方框，看看有什么惊喜吧！</p>
+                                <p className="text-[8px] uppercase tracking-[0.1em] mt-1 text-pink-300/30 font-extralight italic">Click the mystery boxes for surprises!</p>
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* 动态渲染点击弹出的祝福语 */}
+                    {blessings.map(b => (
+                        <div key={b.id} className="blessing-popup" style={{ left: b.x, top: b.y }}>
+                            <div className="blessing-text-cn">{b.cn}</div>
+                            <div className="blessing-text-en">{b.en}</div>
+                        </div>
+                    ))}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
